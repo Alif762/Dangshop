@@ -3,10 +3,12 @@ package my.dangshop;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -21,6 +23,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.File;
 import java.lang.reflect.Method;
 import java.util.*;
 
@@ -39,6 +42,8 @@ public class SellMenu implements Listener, CommandExecutor {
     private final JavaPlugin plugin;
     private Object eco;
     private Method deposit;
+    private YamlConfiguration worth;
+    private long worthModified = -1;
 
     public SellMenu(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -53,8 +58,8 @@ public class SellMenu implements Listener, CommandExecutor {
         return ChatColor.translateAlternateColorCodes('&', s);
     }
 
-    // ---------- Prices: read from the DangShop sections (sell column) ----------
-    private Map<Material, Double> prices() {
+    // ---------- Prices from DangShop sections (sell column) ----------
+    private Map<Material, Double> shopPrices() {
         Map<Material, Double> map = new HashMap<>();
         ConfigurationSection secs = plugin.getConfig().getConfigurationSection("sections");
         if (secs == null) return map;
@@ -72,6 +77,19 @@ public class SellMenu implements Listener, CommandExecutor {
             }
         }
         return map;
+    }
+
+    // ---------- Prices from EssentialsX (plugins/Essentials/worth.yml) ----------
+    private double essentialsPrice(Material m) {
+        if (!plugin.getConfig().getBoolean("use-essentials-worth", true)) return 0;
+        File f = new File(plugin.getDataFolder().getParentFile(), "Essentials/worth.yml");
+        if (!f.exists()) return 0;
+        // Re-read the file only when it changes (for example after /setworth)
+        if (worth == null || f.lastModified() != worthModified) {
+            worth = YamlConfiguration.loadConfiguration(f);
+            worthModified = f.lastModified();
+        }
+        return worth.getDouble("worth." + m.name().toLowerCase(), 0);
     }
 
     // ---------- Command ----------
@@ -148,15 +166,18 @@ public class SellMenu implements Listener, CommandExecutor {
             return;
         }
 
-        Map<Material, Double> prices = prices();
+        Map<Material, Double> shop = shopPrices();
         double total = 0;
         int count = 0;
         for (int i = 0; i < SELL_SLOT; i++) {
             ItemStack it = inv.getItem(i);
             if (it == null || it.getType() == Material.AIR) continue;
             if (it.hasItemMeta()) continue; // custom, named or enchanted items are not sold
-            Double price = prices.get(it.getType());
-            if (price == null) continue;
+
+            Double fromShop = shop.get(it.getType());
+            double price = fromShop != null ? fromShop : essentialsPrice(it.getType());
+            if (price <= 0) continue;
+
             total += price * it.getAmount();
             count += it.getAmount();
             inv.setItem(i, null);
@@ -187,7 +208,7 @@ public class SellMenu implements Listener, CommandExecutor {
             RegisteredServiceProvider rsp = Bukkit.getServicesManager().getRegistration(c);
             if (rsp == null) return false;
             eco = rsp.getProvider();
-            deposit = c.getMethod("depositPlayer", org.bukkit.OfflinePlayer.class, double.class);
+            deposit = c.getMethod("depositPlayer", OfflinePlayer.class, double.class);
             return true;
         } catch (Throwable t) {
             return false;
