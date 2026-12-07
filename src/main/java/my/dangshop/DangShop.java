@@ -544,36 +544,8 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
             if (x.toLowerCase().startsWith(prefix.toLowerCase())) out.add(x);
         }
         return out;
-    }
+    }    
         // ---------- GUI ----------
-    private void fill(Inventory inv, int from, int to) {
-        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta m = pane.getItemMeta();
-        m.setDisplayName(" ");
-        pane.setItemMeta(m);
-        for (int i = from; i < to; i++) inv.setItem(i, pane);
-    }
-
-    private ItemStack button(Material mat, String name, String lore) {
-        ItemStack item = new ItemStack(mat);
-        ItemMeta m = item.getItemMeta();
-        m.setDisplayName(color(name));
-        m.setLore(List.of(color(lore)));
-        item.setItemMeta(m);
-        return item;
-    }
-
-    private void openMain(Player p) {
-        Inventory inv = Bukkit.createInventory(new Holder(null, 1), SIZE,
-                color(getConfig().getString("title", "&8DangShop")));
-        fill(inv, 0, SIZE);
-
-        for (String id : shops.keySet()) {
-            int slot = slots.get(id);
-            if (slot < 0 || slot >= SIZE) continue;
-            int size = shops.get(id).size();
-            ItemStack it = new ItemStack(icons.get(id));
-    // ---------- GUI ----------
     private void fill(Inventory inv, int from, int to) {
         ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
         ItemMeta m = pane.getItemMeta();
@@ -902,4 +874,4 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         }
         return sb.toString();
     }
-    }
+        }
