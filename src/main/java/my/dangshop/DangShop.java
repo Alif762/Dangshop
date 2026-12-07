@@ -26,14 +26,25 @@ import java.util.*;
 public class DangShop extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
 
     private static final int SIZE = 54;
+    private static final int PER_PAGE = 45;
+    private static final int MAX_PAGES = 120;
+    private static final int MAX_ITEMS = PER_PAGE * MAX_PAGES;
+    private static final int PREV_SLOT = 45;  // bottom-left
+    private static final int INFO_SLOT = 48;
     private static final int BACK_SLOT = 49;
-    private static final int MAX_ITEMS = 45;
+    private static final int NEXT_SLOT = 53;  // bottom-right
+
+    // Each step is x1000: K, M, B, T, Q, Qa, Qi, Sx, Sp, Oc, No, Dc
+    private static final String[] SUFFIXES =
+            {"", "K", "M", "B", "T", "Q", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"};
 
     private static class Holder implements InventoryHolder {
         final String section; // null = main menu
+        final int page;
 
-        Holder(String section) {
+        Holder(String section, int page) {
             this.section = section;
+            this.page = page;
         }
 
         @Override
@@ -83,6 +94,10 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
 
     private String msg(String key, String def) {
         return color(getConfig().getString("messages." + key, def));
+    }
+
+    private int pagesOf(int size) {
+        return Math.max(1, (int) Math.ceil(size / (double) PER_PAGE));
     }
 
     // ---------- Load config ----------
@@ -193,7 +208,14 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         if (!p.hasPermission("dangshop.use")) return true;
 
         if (args.length > 0 && shops.containsKey(args[0].toLowerCase())) {
-            openSection(p, args[0].toLowerCase());
+            int page = 1;
+            if (args.length > 1) {
+                try {
+                    page = Integer.parseInt(args[1]);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            openSection(p, args[0].toLowerCase(), page);
             return true;
         }
         openMain(p);
@@ -222,7 +244,8 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
 
     private void help(CommandSender s) {
         s.sendMessage(color("&8--- &6DangShop Admin &8---"));
-        s.sendMessage(color("&e/dshop list [section] &7- show sections or items"));
+        s.sendMessage(color("&e/dshop <section> [page] &7- open a section page"));
+        s.sendMessage(color("&e/dshop list [section] [page] &7- show sections or items"));
         s.sendMessage(color("&e/dshop addsection <id> <ICON> <slot> <name> &7- new section"));
         s.sendMessage(color("&e/dshop removesection <id> &7- delete a section"));
         s.sendMessage(color("&e/dshop additem <section> <MATERIAL|hand> <buy> <sell> &7- add item"));
@@ -236,8 +259,9 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         if (a.length < 2) {
             s.sendMessage(color("&8--- &6Sections &8---"));
             for (String id : shops.keySet()) {
+                int size = shops.get(id).size();
                 s.sendMessage(color("&e" + id + " &7- " + names.get(id) + " &7(slot "
-                        + slots.get(id) + ", " + shops.get(id).size() + " items)"));
+                        + slots.get(id) + ", " + size + " items, " + pagesOf(size) + " pages)"));
             }
             return;
         }
@@ -247,8 +271,21 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
             s.sendMessage(color("&cSection not found: " + id));
             return;
         }
-        s.sendMessage(color("&8--- &6" + id + " &8---"));
-        for (ShopItem si : list) {
+
+        int per = 15;
+        int pages = Math.max(1, (int) Math.ceil(list.size() / (double) per));
+        int page = 1;
+        if (a.length > 2) {
+            try {
+                page = Integer.parseInt(a[2]);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        page = Math.max(1, Math.min(page, pages));
+
+        s.sendMessage(color("&8--- &6" + id + " &7(page " + page + "/" + pages + ") &8---"));
+        for (int i = (page - 1) * per; i < Math.min(list.size(), page * per); i++) {
+            ShopItem si = list.get(i);
             s.sendMessage(color("&e" + itemName(si) + " &7buy &a" + num(si.buy)
                     + " &7sell &c" + num(si.sell)));
         }
@@ -333,7 +370,8 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
             return;
         }
         if (list.size() >= MAX_ITEMS) {
-            s.sendMessage(color("&cThis section is full (" + MAX_ITEMS + " items)."));
+            s.sendMessage(color("&cThis section is full (" + MAX_PAGES + " pages, "
+                    + MAX_ITEMS + " items)."));
             return;
         }
         list.add(item);
@@ -506,7 +544,7 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
             if (x.toLowerCase().startsWith(prefix.toLowerCase())) out.add(x);
         }
         return out;
-                                        }
+    }
         // ---------- GUI ----------
     private void fill(Inventory inv, int from, int to) {
         ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
@@ -516,19 +554,57 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         for (int i = from; i < to; i++) inv.setItem(i, pane);
     }
 
+    private ItemStack button(Material mat, String name, String lore) {
+        ItemStack item = new ItemStack(mat);
+        ItemMeta m = item.getItemMeta();
+        m.setDisplayName(color(name));
+        m.setLore(List.of(color(lore)));
+        item.setItemMeta(m);
+        return item;
+    }
+
     private void openMain(Player p) {
-        Inventory inv = Bukkit.createInventory(new Holder(null), SIZE,
+        Inventory inv = Bukkit.createInventory(new Holder(null, 1), SIZE,
                 color(getConfig().getString("title", "&8DangShop")));
         fill(inv, 0, SIZE);
 
         for (String id : shops.keySet()) {
             int slot = slots.get(id);
             if (slot < 0 || slot >= SIZE) continue;
+            int size = shops.get(id).size();
+            ItemStack it = new ItemStack(icons.get(id));
+    // ---------- GUI ----------
+    private void fill(Inventory inv, int from, int to) {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta m = pane.getItemMeta();
+        m.setDisplayName(" ");
+        pane.setItemMeta(m);
+        for (int i = from; i < to; i++) inv.setItem(i, pane);
+    }
+
+    private ItemStack button(Material mat, String name, String lore) {
+        ItemStack item = new ItemStack(mat);
+        ItemMeta m = item.getItemMeta();
+        m.setDisplayName(color(name));
+        m.setLore(List.of(color(lore)));
+        item.setItemMeta(m);
+        return item;
+    }
+
+    private void openMain(Player p) {
+        Inventory inv = Bukkit.createInventory(new Holder(null, 1), SIZE,
+                color(getConfig().getString("title", "&8DangShop")));
+        fill(inv, 0, SIZE);
+
+        for (String id : shops.keySet()) {
+            int slot = slots.get(id);
+            if (slot < 0 || slot >= SIZE) continue;
+            int size = shops.get(id).size();
             ItemStack it = new ItemStack(icons.get(id));
             ItemMeta m = it.getItemMeta();
             m.setDisplayName(names.get(id));
             m.setLore(List.of(
-                    color("&7" + shops.get(id).size() + " items"),
+                    color("&7" + size + " items, " + pagesOf(size) + " pages"),
                     color("&eClick to open")));
             m.addItemFlags(ItemFlag.values());
             it.setItemMeta(m);
@@ -537,22 +613,33 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         p.openInventory(inv);
     }
 
-    private void openSection(Player p, String id) {
+    private void openSection(Player p, String id, int page) {
         List<ShopItem> list = shops.get(id);
         if (list == null) return;
 
-        Inventory inv = Bukkit.createInventory(new Holder(id), SIZE, names.get(id));
-        fill(inv, MAX_ITEMS, SIZE);
+        int total = pagesOf(list.size());
+        page = Math.max(1, Math.min(page, total));
 
-        for (int i = 0; i < list.size() && i < MAX_ITEMS; i++) {
-            inv.setItem(i, display(list.get(i)));
+        Inventory inv = Bukkit.createInventory(new Holder(id, page), SIZE, names.get(id));
+        fill(inv, PER_PAGE, SIZE);
+
+        int start = (page - 1) * PER_PAGE;
+        for (int i = 0; i < PER_PAGE && start + i < list.size(); i++) {
+            inv.setItem(i, display(list.get(start + i)));
         }
 
-        ItemStack back = new ItemStack(Material.ARROW);
-        ItemMeta bm = back.getItemMeta();
-        bm.setDisplayName(color("&cBack"));
-        back.setItemMeta(bm);
-        inv.setItem(BACK_SLOT, back);
+        if (page > 1) {
+            inv.setItem(PREV_SLOT, button(Material.ARROW, "&e\u2190 Previous Page",
+                    "&7Go to page " + (page - 1)));
+        }
+        if (page < total) {
+            inv.setItem(NEXT_SLOT, button(Material.ARROW, "&eNext Page \u2192",
+                    "&7Go to page " + (page + 1)));
+        }
+        inv.setItem(INFO_SLOT, button(Material.PAPER, "&6Page &f" + page + "&7/&f" + total,
+                "&7" + list.size() + " items"));
+        inv.setItem(BACK_SLOT, button(Material.BARRIER, "&cBack to Menu",
+                "&7Return to the main menu"));
 
         p.openInventory(inv);
     }
@@ -566,8 +653,8 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         List<String> lore = new ArrayList<>();
         if (m.hasLore() && m.getLore() != null) lore.addAll(m.getLore());
         lore.add("");
-        if (si.buy > 0) lore.add(color("&aBuy: &f$" + money(si.buy)));
-        if (si.sell > 0) lore.add(color("&cSell: &f$" + money(si.sell)));
+        if (si.buy > 0) lore.add(color("&aBuy: &f$" + fmt(si.buy)));
+        if (si.sell > 0) lore.add(color("&cSell: &f$" + fmt(si.sell)));
         lore.add("");
         lore.add(color("&7Left click: buy 1  |  Shift+left: buy 64"));
         lore.add(color("&7Right click: sell 1  |  Shift+right: sell all"));
@@ -597,7 +684,7 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
             for (Map.Entry<String, Integer> s : slots.entrySet()) {
                 if (s.getValue() == slot && shops.containsKey(s.getKey())) {
                     String id = s.getKey();
-                    Bukkit.getScheduler().runTask(this, () -> openSection(p, id));
+                    Bukkit.getScheduler().runTask(this, () -> openSection(p, id, 1));
                     return;
                 }
             }
@@ -605,14 +692,35 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         }
 
         // Inside a section
+        List<ShopItem> list = shops.get(h.section);
+        if (list == null) return;
+        int total = pagesOf(list.size());
+        String sectionId = h.section;
+
         if (slot == BACK_SLOT) {
             Bukkit.getScheduler().runTask(this, () -> openMain(p));
             return;
         }
-        List<ShopItem> list = shops.get(h.section);
-        if (list == null || slot < 0 || slot >= MAX_ITEMS || slot >= list.size()) return;
+        if (slot == PREV_SLOT) {
+            if (h.page > 1) {
+                int target = h.page - 1;
+                Bukkit.getScheduler().runTask(this, () -> openSection(p, sectionId, target));
+            }
+            return;
+        }
+        if (slot == NEXT_SLOT) {
+            if (h.page < total) {
+                int target = h.page + 1;
+                Bukkit.getScheduler().runTask(this, () -> openSection(p, sectionId, target));
+            }
+            return;
+        }
+        if (slot < 0 || slot >= PER_PAGE) return;
 
-        ShopItem si = list.get(slot);
+        int index = (h.page - 1) * PER_PAGE + slot;
+        if (index >= list.size()) return;
+
+        ShopItem si = list.get(index);
         ClickType c = e.getClick();
         if (c.isLeftClick()) {
             buy(p, si, c.isShiftClick() ? 64 : 1);
@@ -664,7 +772,7 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         p.sendMessage(msg("bought", "&aBought &f%amount%x %item% &afor &f$%price%")
                 .replace("%amount%", String.valueOf(given))
                 .replace("%item%", itemName(si))
-                .replace("%price%", money(cost)));
+                .replace("%price%", fmt(cost)));
     }
 
     // ---------- Sell (amount -1 = all) ----------
@@ -710,7 +818,7 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         p.sendMessage(msg("sold", "&aSold &f%amount%x %item% &afor &f$%price%")
                 .replace("%amount%", String.valueOf(n))
                 .replace("%item%", itemName(si))
-                .replace("%price%", money(gain)));
+                .replace("%price%", fmt(gain)));
     }
 
     // ---------- Money (Vault) ----------
@@ -756,8 +864,33 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
     }
 
     // ---------- Utilities ----------
-    private String money(double v) {
-        return String.format(Locale.US, "%,.2f", v);
+    // Prices: 0.5, 47.25, 1.5K, 10.7M, 1T, 4.2Qa ...
+    private String fmt(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return "0";
+        boolean neg = v < 0;
+        double n = Math.abs(v);
+        String sign = neg ? "-" : "";
+
+        if (n < 1000) {
+            String s = String.format(Locale.US, "%.2f", n);
+            s = s.replaceAll("0+$", "");
+            if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+            return sign + s;
+        }
+
+        int idx = 0;
+        while (n >= 1000 && idx < SUFFIXES.length - 1) {
+            n /= 1000;
+            idx++;
+        }
+        String s = String.format(Locale.US, "%.1f", n);
+        // Rounding can give "1000.0", so move up to the next unit
+        if (s.equals("1000.0") && idx < SUFFIXES.length - 1) {
+            s = "1.0";
+            idx++;
+        }
+        if (s.endsWith(".0")) s = s.substring(0, s.length() - 2);
+        return sign + s + SUFFIXES[idx];
     }
 
     private String niceName(String raw) {
@@ -769,4 +902,4 @@ public class DangShop extends JavaPlugin implements Listener, CommandExecutor, T
         }
         return sb.toString();
     }
-                                          }
+    }
